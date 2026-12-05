@@ -1,0 +1,5 @@
+app/
+*.jks
+*.keystore
+key.properties
+.DS_Store

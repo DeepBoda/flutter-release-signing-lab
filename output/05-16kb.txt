@@ -1,0 +1,85 @@
+# 05-16kb · 05 Dec 2026 16:26 IST ·  · openjdk version "23.0.2" 2025-01-21 · arm64
+# 1. Same C file, compiled with each installed NDK, default flags
+$ '$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android24-clang' -shared -fPIC -o '~/flutter-release-signing-lab/../work16/so/libdemo-ndk26-1.10909125.so' '~/flutter-release-signing-lab/../work16/so/demo.c'
+[exit 0, 7.09s]
+
+$ '$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android24-clang' -shared -fPIC -o '~/flutter-release-signing-lab/../work16/so/libdemo-ndk27-0.12077973.so' '~/flutter-release-signing-lab/../work16/so/demo.c'
+[exit 0, 0.50s]
+
+$ '$ANDROID_HOME/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android24-clang' -shared -fPIC -o '~/flutter-release-signing-lab/../work16/so/libdemo-ndk27-1.12297006.so' '~/flutter-release-signing-lab/../work16/so/demo.c'
+[exit 0, 0.67s]
+
+$ '$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android24-clang' -shared -fPIC -o '~/flutter-release-signing-lab/../work16/so/libdemo-ndk28-2.13676358.so' '~/flutter-release-signing-lab/../work16/so/demo.c'
+[exit 0, 0.61s]
+
+$ for so in '~/flutter-release-signing-lab/../work16'/so/libdemo-ndk*.so; do echo $(basename $so): $(align $so); done
+libdemo-ndk26-1.10909125.so: 2**12
+libdemo-ndk27-0.12077973.so: 2**12
+libdemo-ndk27-1.12297006.so: 2**12
+libdemo-ndk28-2.13676358.so: 2**14
+[exit 0, 0.10s]
+
+# 2. NDK 28 with the old 4 KB flag, like a prebuilt .so from an old SDK
+$ '$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android24-clang' -shared -fPIC -Wl,-z,max-page-size=4096 -o '~/flutter-release-signing-lab/../work16/so/libold4k.so' '~/flutter-release-signing-lab/../work16/so/demo.c'
+[exit 0, 0.07s]
+
+$ echo libold4k.so: $(align '~/flutter-release-signing-lab/../work16/so/libold4k.so')
+libold4k.so: 2**12
+[exit 0, 0.03s]
+
+# 3. Put the 4 KB lib into a copy of the lab app and build it
+$ rsync -a --exclude build --exclude .dart_tool '~/flutter-release-signing-lab/app/' '~/flutter-release-signing-lab/../work16/app/'
+[exit 0, 0.07s]
+
+$ cd '~/flutter-release-signing-lab/../work16/app' && flutter build apk --release --split-per-abi --build-number=5 2>&1 | grep -v -E '^\s*$' | grep -i -E 'Built|16 ?KB|page|align|warn|FAIL|rror' | tail -8
+✓ Built build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk (12.3MB)
+✓ Built build/app/outputs/flutter-apk/app-arm64-v8a-release.apk (15.0MB)
+✓ Built build/app/outputs/flutter-apk/app-x86_64-release.apk (16.3MB)
+[exit 0, 50.12s]
+
+$ unzip -l '~/flutter-release-signing-lab/../work16/app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk' | grep 'lib/arm64'
+  3146672  01-01-1981 01:01   lib/arm64-v8a/libapp.so
+ 11316480  01-01-1981 01:01   lib/arm64-v8a/libflutter.so
+     3728  01-01-1981 01:01   lib/arm64-v8a/libold4k.so
+[exit 0, 0.03s]
+
+# 4. Check A: zip alignment of the APK (zipalign -P 16)
+$ '$ANDROID_HOME/build-tools/36.0.0/zipalign' -c -P 16 -v 4 '~/flutter-release-signing-lab/../work16/app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk' | grep -E 'lib/|Verification' | tail -5
+  245760 lib/arm64-v8a/libapp.so (OK)
+ 3407872 lib/arm64-v8a/libflutter.so (OK)
+14729216 lib/arm64-v8a/libold4k.so (OK)
+Verification successful
+[exit 0, 0.11s]
+
+# 5. Check B: ELF LOAD alignment of every lib inside the APK
+$ rm -rf /tmp/w16x && mkdir /tmp/w16x && cd /tmp/w16x && unzip -q '~/flutter-release-signing-lab/../work16/app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk' 'lib/*' && for so in lib/arm64-v8a/*.so; do echo $(basename $so): $(align $so); done
+libapp.so: 2**16
+libflutter.so: 2**16
+libold4k.so: 2**12
+[exit 0, 0.20s]
+
+# 6. The bundle Play gets: same lib in the .aab
+$ cd '~/flutter-release-signing-lab/../work16/app' && flutter build appbundle --release --build-number=5 2>&1 | grep -i -E 'Built|16 ?KB|page|align|warn|FAIL|rror' | tail -8
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+[exit 0, 14.45s]
+
+$ rm -rf /tmp/w16a && mkdir /tmp/w16a && cd /tmp/w16a && unzip -q '~/flutter-release-signing-lab/../work16/app/build/app/outputs/bundle/release/app-release.aab' 'base/lib/*' && for so in base/lib/arm64-v8a/*.so; do echo $(basename $so): $(align $so); done
+libapp.so: 2**16
+libflutter.so: 2**16
+libold4k.so: 2**12
+[exit 0, 0.67s]
+
+# 7. Clean build, full log, to be sure nothing warned
+$ cd "~/flutter-release-signing-lab/../work16/app" && flutter clean >/dev/null 2>&1 && flutter build appbundle --release --build-number=8 2>&1 | grep -v -E "^ +[a-z_]+ [0-9.]+ \("; echo lines mentioning 16 KB or page size: $(cd "~/flutter-release-signing-lab/../work16/app" && flutter build appbundle --release --build-number=8 2>&1 | grep -c -i -E "16 ?kb|page.size")
+Resolving dependencies...
+Downloading packages...
+Got dependencies!
+8 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+Running Gradle task 'bundleRelease'...                          
+Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 1368 bytes (99.9% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.
+Running Gradle task 'bundleRelease'...                             22.5s
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+lines mentioning 16 KB or page size: 0
+[exit 0, 28.05s]
+

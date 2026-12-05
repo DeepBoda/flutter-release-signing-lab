@@ -1,0 +1,119 @@
+# 04-before-upload · 04 Dec 2026 16:34 IST · Flutter 3.41.2 · openjdk version "23.0.2" 2025-01-21 · arm64
+# Tools: aapt2 and zipalign from the Android SDK build-tools, llvm-objdump from the NDK. No extra downloads.
+# 1. Signed with my key, not the debug key
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release  2>&1 | grep -E 'Built|FAIL|rror' | tail -3
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+[exit 0, 12.03s]
+
+$ signer
+Signer #1:
+Owner: CN=Release Lab, O=Lab, C=IN
+Issuer: CN=Release Lab, O=Lab, C=IN
+Valid from: Fri Dec 04 16:31:28 IST 2026 until: Tue Apr 21 16:31:28 IST 2054
+	 SHA256: 17:0A:76:60:80:DF:E7:7E:FA:3B:CC:27:91:52:63:1F:D4:C7:FA:25:6A:29:4B:49:07:0A:6E:4E:E3:D1:C5:52
+[exit 0, 0.44s]
+
+# 2. What Play reads from the bundle: package, versionCode, versionName, SDK levels
+$ badging
+package: name='com.deepboda.lab.release_lab' versionCode='1' versionName='1.0.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+minSdkVersion:'24'
+targetSdkVersion:'36'
+[exit 0, 0.30s]
+
+# 3. Upload the same build twice and Play refuses it: versionCode is what must go up
+$ grep '^version:' '~/flutter-release-signing-lab/app/pubspec.yaml'
+version: 1.0.0+1
+[exit 0, 0.02s]
+
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release --build-number=2 2>&1 | grep -E 'Built|FAIL|rror' | tail -3
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+[exit 0, 11.96s]
+
+$ badging
+package: name='com.deepboda.lab.release_lab' versionCode='2' versionName='1.0.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+minSdkVersion:'24'
+targetSdkVersion:'36'
+[exit 0, 0.35s]
+
+# 4. An old project with targetSdk pinned to 34
+$ sed -i '' 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/' '~/flutter-release-signing-lab/app/android/app/build.gradle.kts'
+[exit 0, 0.02s]
+
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release --build-number=3 2>&1 | grep -E 'Built|FAIL|rror' | tail -3
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+[exit 0, 10.75s]
+
+$ badging
+package: name='com.deepboda.lab.release_lab' versionCode='3' versionName='1.0.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+minSdkVersion:'24'
+targetSdkVersion:'34'
+[exit 0, 0.07s]
+
+$ sed -i '' 's/targetSdk = 34/targetSdk = flutter.targetSdkVersion/' '~/flutter-release-signing-lab/app/android/app/build.gradle.kts'
+[exit 0, 0.02s]
+
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release --build-number=4 2>&1 | grep -E 'Built|FAIL|rror' | tail -3
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+[exit 0, 9.93s]
+
+# 5. 16 KB page size: native libraries in the bundle and their LOAD segment alignment
+$ ls -la /tmp/rl-aab/base/lib/*/
+/tmp/rl-aab/base/lib/arm64-v8a/:
+total 28256
+drwxr-xr-x@ 4 me  wheel       128 Dec  4 16:34 .
+drwxr-xr-x@ 5 me  wheel       160 Dec  4 16:34 ..
+-rw-r--r--@ 1 me  wheel   3146672 Jan  1  1981 libapp.so
+-rw-r--r--@ 1 me  wheel  11316480 Jan  1  1981 libflutter.so
+
+/tmp/rl-aab/base/lib/armeabi-v7a/:
+total 22928
+drwxr-xr-x@ 4 me  wheel      128 Dec  4 16:34 .
+drwxr-xr-x@ 5 me  wheel      160 Dec  4 16:34 ..
+-rw-r--r--@ 1 me  wheel  3457628 Jan  1  1981 libapp.so
+-rw-r--r--@ 1 me  wheel  8275708 Jan  1  1981 libflutter.so
+
+/tmp/rl-aab/base/lib/x86_64/:
+total 30824
+drwxr-xr-x@ 4 me  wheel       128 Dec  4 16:34 .
+drwxr-xr-x@ 5 me  wheel       160 Dec  4 16:34 ..
+-rw-r--r--@ 1 me  wheel   3212208 Jan  1  1981 libapp.so
+-rw-r--r--@ 1 me  wheel  12563376 Jan  1  1981 libflutter.so
+[exit 0, 0.02s]
+
+$ for so in /tmp/rl-aab/base/lib/arm64-v8a/*.so; do echo $(basename $so): $('$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-objdump' -p $so | grep LOAD | awk '{print $NF}' | sort -u | tr '\n' ' '); done
+libapp.so: 2**16
+libflutter.so: 2**16
+[exit 0, 0.29s]
+
+# Needs 2**14 (16 KB) or more. 2**16 is 64 KB, so it passes. 2**12 (4 KB) would fail.
+# 6. Roughly what one phone downloads: the per-ABI APK, and its zip alignment for 16 KB
+$ cd '~/flutter-release-signing-lab/app' && flutter build apk --release --split-per-abi --build-number=4 2>&1 | grep -E 'Built' | tail -3
+✓ Built build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk (12.3MB)
+✓ Built build/app/outputs/flutter-apk/app-arm64-v8a-release.apk (15.0MB)
+✓ Built build/app/outputs/flutter-apk/app-x86_64-release.apk (16.3MB)
+[exit 0, 9.31s]
+
+$ ls -la '~/flutter-release-signing-lab/app/build/app/outputs/flutter-apk/' | grep -E 'release.apk'
+-rw-r--r--@ 1 me  staff  15000180 Dec  4 16:35 app-arm64-v8a-release.apk
+-rw-r--r--@ 1 me  staff        40 Dec  4 16:35 app-arm64-v8a-release.apk.sha1
+-rw-r--r--@ 1 me  staff  12270708 Dec  4 16:35 app-armeabi-v7a-release.apk
+-rw-r--r--@ 1 me  staff        40 Dec  4 16:35 app-armeabi-v7a-release.apk.sha1
+-rw-r--r--@ 1 me  staff  16312606 Dec  4 16:35 app-x86_64-release.apk
+-rw-r--r--@ 1 me  staff        40 Dec  4 16:35 app-x86_64-release.apk.sha1
+[exit 0, 0.03s]
+
+$ '$ANDROID_HOME/build-tools/36.0.0/zipalign' -c -P 16 -v 4 '~/flutter-release-signing-lab/app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk' | grep -E 'lib/|Verification' | tail -4
+  245760 lib/arm64-v8a/libapp.so (OK)
+ 3407872 lib/arm64-v8a/libflutter.so (OK)
+Verification successful
+[exit 0, 0.03s]
+
+# 7. The key and its passwords stay out of git (template android/.gitignore)
+$ grep -n -E 'key.properties|jks|keystore' '~/flutter-release-signing-lab/app/android/.gitignore'
+10:# Remember to never publicly share your keystore.
+11:# See https://flutter.dev/to/reference-keystore
+12:key.properties
+13:**/*.keystore
+14:**/*.jks
+[exit 0, 0.02s]
+

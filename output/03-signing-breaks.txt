@@ -1,0 +1,118 @@
+# 03-signing-breaks · 04 Dec 2026 16:31 IST · Flutter 3.41.2 · openjdk version "23.0.2" 2025-01-21 · arm64
+# A. Flutter docs setup. keyPassword is the one typed at keytool (labkey456).
+$ cat '~/flutter-release-signing-lab/app/android/key.properties' | sed 's/Password=.*/Password=<as above>/'
+storePassword=<as above>
+keyPassword=<as above>
+keyAlias=upload
+storeFile=../upload-keystore.jks
+[exit 0, 0.02s]
+
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release 2>&1 | grep -v -E '^\s*$|Kotlin compile daemon|tree-shaken|Running Gradle task' | tail -12
+FAILURE: Build failed with an exception.
+* What went wrong:
+Execution failed for task ':app:signReleaseBundle'.
+> A failure occurred while executing com.android.build.gradle.internal.tasks.FinalizeBundleTask$BundleToolRunnable
+   > Failed to read key upload from store "~/flutter-release-signing-lab/app/android/upload-keystore.jks": Get Key failed: Given final block not properly padded. Such issues can arise if a bad key is used during decryption.
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+BUILD FAILED in 4s
+Gradle task bundleRelease failed with exit code 1
+[exit 0, 5.77s]
+
+# B. Same, but keyPassword = store password
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release 2>&1 | grep -v -E '^\s*$|Kotlin compile daemon|tree-shaken|Running Gradle task' | tail -4
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+[exit 0, 4.28s]
+
+$ signer
+Signer #1:
+Owner: CN=Release Lab, O=Lab, C=IN
+Issuer: CN=Release Lab, O=Lab, C=IN
+Valid from: Fri Dec 04 16:31:28 IST 2026 until: Tue Apr 21 16:31:28 IST 2054
+	 SHA256: 17:0A:76:60:80:DF:E7:7E:FA:3B:CC:27:91:52:63:1F:D4:C7:FA:25:6A:29:4B:49:07:0A:6E:4E:E3:D1:C5:52
+[exit 0, 0.44s]
+
+# C. Wrong alias (key instead of upload)
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release 2>&1 | grep -v -E '^\s*$|Kotlin compile daemon|tree-shaken|Running Gradle task' | tail -12
+FAILURE: Build failed with an exception.
+* What went wrong:
+Execution failed for task ':app:signReleaseBundle'.
+> A failure occurred while executing com.android.build.gradle.internal.tasks.FinalizeBundleTask$BundleToolRunnable
+   > Failed to read key key from store "~/flutter-release-signing-lab/app/android/upload-keystore.jks": No key with alias 'key' found in keystore ~/flutter-release-signing-lab/app/android/upload-keystore.jks
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+BUILD FAILED in 1s
+Gradle task bundleRelease failed with exit code 1
+[exit 0, 1.95s]
+
+# D. storeFile written relative to android/, but Gradle reads it from android/app/
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release 2>&1 | grep -v -E '^\s*$|Kotlin compile daemon|tree-shaken|Running Gradle task' | tail -12
+FAILURE: Build failed with an exception.
+* What went wrong:
+Execution failed for task ':app:validateSigningRelease'.
+> Keystore file '~/flutter-release-signing-lab/app/android/app/upload-keystore.jks' not found for signing config 'release'.
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+BUILD FAILED in 1s
+Gradle task bundleRelease failed with exit code 1
+[exit 0, 1.68s]
+
+# E. key.properties missing (fresh clone, CI runner), Flutter docs setup
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release 2>&1 | grep -v -E '^\s*$|Kotlin compile daemon|tree-shaken|Running Gradle task' | tail -12
+FAILURE: Build failed with an exception.
+* Where:
+Build file '~/flutter-release-signing-lab/app/android/app/build.gradle.kts' line: 20
+* What went wrong:
+null cannot be cast to non-null type kotlin.String
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+BUILD FAILED in 784ms
+Gradle task bundleRelease failed with exit code 1
+[exit 0, 1.35s]
+
+# F. key.properties missing, fallback setup (release uses debug key if the file is missing)
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release 2>&1 | grep -v -E '^\s*$|Kotlin compile daemon|tree-shaken|Running Gradle task' | tail -4
+✓ Built build/app/outputs/bundle/release/app-release.aab (38.7MB)
+[exit 0, 5.58s]
+
+$ signer
+Signer #1:
+Owner: CN=Android Debug, OU=Android, O=Android, L=Android, ST=Android, C=IN
+Issuer: CN=Android Debug, OU=Android, O=Android, L=Android, ST=Android, C=IN
+Valid from: Fri Jan 03 12:25:32 IST 2025 until: Tue May 21 12:25:32 IST 2052
+	 SHA256: CB:FE:FB:99:D6:77:C8:BA:63:9E:27:AA:AE:2E:4E:25:46:80:E4:2F:FA:5D:8D:EF:AD:0D:63:39:09:7E:1F:D8
+[exit 0, 0.42s]
+
+# G. key.properties missing, strict setup
+$ cd '~/flutter-release-signing-lab/app' && flutter build appbundle --release 2>&1 | grep -v -E '^\s*$|Kotlin compile daemon|tree-shaken|Running Gradle task' | tail -12
+FAILURE: Build failed with an exception.
+* Where:
+Build file '~/flutter-release-signing-lab/app/android/app/build.gradle.kts' line: 19
+* What went wrong:
+android/key.properties is missing. Refusing to build a release signed with the debug key.
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+BUILD FAILED in 2s
+Gradle task bundleRelease failed with exit code 1
+[exit 0, 2.99s]
+
+$ ls '~/flutter-release-signing-lab/app/build/app/outputs/bundle/release/app-release.aab'
+ls: ~/flutter-release-signing-lab/app/build/app/outputs/bundle/release/app-release.aab: No such file or directory
+[exit 1, 0.05s]
+
+# Back to working state
